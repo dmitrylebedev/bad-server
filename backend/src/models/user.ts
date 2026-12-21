@@ -1,9 +1,10 @@
 /* eslint-disable no-param-reassign */
+import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
+import md5 from 'md5'
 import mongoose, { Document, HydratedDocument, Model, Types } from 'mongoose'
 import validator from 'validator'
-import md5 from 'md5'
 
 import { ACCESS_TOKEN, REFRESH_TOKEN } from '../config'
 import UnauthorizedError from '../errors/unauthorized-error'
@@ -53,14 +54,13 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
         email: {
             type: String,
             required: [true, 'Поле "email" должно быть заполнено'],
-            unique: true, // поле email уникально (есть опция unique: true);
+            unique: true,
+            maxlength: [254, 'Слишком длинный email'],
             validate: {
-                // для проверки email студенты используют validator
                 validator: (v: string) => validator.isEmail(v),
                 message: 'Поле "email" должно быть валидным email-адресом',
             },
         },
-        // поле password не имеет ограничения на длину, т.к. пароль хранится в виде хэша
         password: {
             type: String,
             required: [true, 'Поле "password" должно быть заполнено'],
@@ -80,6 +80,7 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
         },
         phone: {
             type: String,
+            maxlength: [20, 'Слишком длинный телефон'],
         },
         lastOrderDate: {
             type: Date,
@@ -106,7 +107,13 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
         toJSON: {
             virtuals: true,
             transform: (_doc, ret) => {
-                const { tokens: _tokens, password: _password, _id, roles: _roles, ...rest } = ret
+                const {
+                    tokens: _tokens,
+                    password: _password,
+                    _id,
+                    roles: _roles,
+                    ...rest
+                } = ret
                 return rest
             },
         },
@@ -114,14 +121,14 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
 )
 
 // Возможно добавление хеша в контроллере регистрации
-userSchema.pre('save', async function hashingPassword(next) {
-    try {
-        if (this.isModified('password')) {
-            this.password = md5(this.password)
-        }
-        next()
-    } catch (error) {
-        next(error as Error)
+const isBcryptHash = (value: string) => /^\$2[aby]\$\d{2}\$/.test(value)
+
+userSchema.pre('save', async function hashingPassword() {
+    if (this.isModified('password') && !isBcryptHash(this.password)) {
+        this.password = await bcrypt.hash(this.password, 10)
+    }
+    if (this.tokens.length > 5) {
+        this.tokens = this.tokens.slice(-5)
     }
 })
 
@@ -175,15 +182,31 @@ userSchema.statics.findUserByCredentials = async function findByCredentials(
     email: string,
     password: string
 ) {
+    if (typeof email !== 'string' || typeof password !== 'string') {
+        return Promise.reject(
+            new UnauthorizedError('Неправильные почта или пароль')
+        )
+    }
+
     const user = await this.findOne({ email })
         .select('+password')
         .orFail(() => new UnauthorizedError('Неправильные почта или пароль'))
-    const passwdMatch = md5(password) === user.password
+
+    const passwdMatch = isBcryptHash(user.password)
+        ? await bcrypt.compare(password, user.password)
+        : md5(password) === user.password
+
     if (!passwdMatch) {
         return Promise.reject(
             new UnauthorizedError('Неправильные почта или пароль')
         )
     }
+
+    if (!isBcryptHash(user.password)) {
+        user.password = password
+        await user.save()
+    }
+
     return user
 }
 

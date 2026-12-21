@@ -1,101 +1,122 @@
 import { NextFunction, Request, Response } from 'express'
-import { FilterQuery } from 'mongoose'
+import mongoose from 'mongoose'
+import { MAX_PAGE_SIZE, MAX_SEARCH_LENGTH } from '../config'
+import BadRequestError from '../errors/bad-request-error'
 import NotFoundError from '../errors/not-found-error'
 import Order from '../models/order'
-import User, { IUser } from '../models/user'
+import User from '../models/user'
+import escapeRegExp from '../utils/escapeRegExp'
+import { asDate, asFiniteNumber, asPositiveInt, asString } from '../utils/query'
+import sanitizeText from '../utils/sanitizeText'
 
-// TODO: Добавить guard admin
-// eslint-disable-next-line max-len
-// Get GET /customers?page=2&limit=5&sort=totalAmount&order=desc&registrationDateFrom=2023-01-01&registrationDateTo=2023-12-31&lastOrderDateFrom=2023-01-01&lastOrderDateTo=2023-12-31&totalAmountFrom=100&totalAmountTo=1000&orderCountFrom=1&orderCountTo=10
+const SORT_FIELDS = new Set([
+    'createdAt',
+    'totalAmount',
+    'orderCount',
+    'name',
+    'lastOrderDate',
+])
+
 export const getCustomers = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const {
-            page = 1,
-            limit = 10,
-            sortField = 'createdAt',
-            sortOrder = 'desc',
-            registrationDateFrom,
-            registrationDateTo,
-            lastOrderDateFrom,
-            lastOrderDateTo,
-            totalAmountFrom,
-            totalAmountTo,
-            orderCountFrom,
-            orderCountTo,
-            search,
-        } = req.query
+        const page = asPositiveInt(req.query.page, 1, 1000)
+        const limit = asPositiveInt(req.query.limit, 10, MAX_PAGE_SIZE)
+        const sortField = asString(req.query.sortField) || 'createdAt'
+        const sortOrder = asString(req.query.sortOrder) || 'desc'
+        const registrationDateFrom = asDate(req.query.registrationDateFrom)
+        const registrationDateTo = asDate(req.query.registrationDateTo)
+        const lastOrderDateFrom = asDate(req.query.lastOrderDateFrom)
+        const lastOrderDateTo = asDate(req.query.lastOrderDateTo)
+        const totalAmountFrom = asFiniteNumber(req.query.totalAmountFrom)
+        const totalAmountTo = asFiniteNumber(req.query.totalAmountTo)
+        const orderCountFrom = asFiniteNumber(req.query.orderCountFrom)
+        const orderCountTo = asFiniteNumber(req.query.orderCountTo)
+        const search = asString(req.query.search)
 
-        const filters: FilterQuery<Partial<IUser>> = {}
+        if (req.query.search !== undefined && search === undefined) {
+            return next(new BadRequestError('Некорректный поисковый запрос'))
+        }
+
+        type DateRange = { $gte?: Date; $lte?: Date }
+        type NumberRange = { $gte?: number; $lte?: number }
+        const filters: {
+            createdAt?: DateRange
+            lastOrderDate?: DateRange
+            totalAmount?: NumberRange
+            orderCount?: NumberRange
+            $or?: Array<Record<string, unknown>>
+        } = {}
 
         if (registrationDateFrom) {
-            filters.createdAt = {
+            filters.createdAt = mongoose.trusted({
                 ...filters.createdAt,
-                $gte: new Date(registrationDateFrom as string),
-            }
+                $gte: registrationDateFrom,
+            })
         }
 
         if (registrationDateTo) {
-            const endOfDay = new Date(registrationDateTo as string)
+            const endOfDay = new Date(registrationDateTo)
             endOfDay.setHours(23, 59, 59, 999)
-            filters.createdAt = {
+            filters.createdAt = mongoose.trusted({
                 ...filters.createdAt,
                 $lte: endOfDay,
-            }
+            })
         }
 
         if (lastOrderDateFrom) {
-            filters.lastOrderDate = {
+            filters.lastOrderDate = mongoose.trusted({
                 ...filters.lastOrderDate,
-                $gte: new Date(lastOrderDateFrom as string),
-            }
+                $gte: lastOrderDateFrom,
+            })
         }
 
         if (lastOrderDateTo) {
-            const endOfDay = new Date(lastOrderDateTo as string)
+            const endOfDay = new Date(lastOrderDateTo)
             endOfDay.setHours(23, 59, 59, 999)
-            filters.lastOrderDate = {
+            filters.lastOrderDate = mongoose.trusted({
                 ...filters.lastOrderDate,
                 $lte: endOfDay,
-            }
+            })
         }
 
-        if (totalAmountFrom) {
-            filters.totalAmount = {
+        if (totalAmountFrom !== undefined) {
+            filters.totalAmount = mongoose.trusted({
                 ...filters.totalAmount,
-                $gte: Number(totalAmountFrom),
-            }
+                $gte: totalAmountFrom,
+            })
         }
 
-        if (totalAmountTo) {
-            filters.totalAmount = {
+        if (totalAmountTo !== undefined) {
+            filters.totalAmount = mongoose.trusted({
                 ...filters.totalAmount,
-                $lte: Number(totalAmountTo),
-            }
+                $lte: totalAmountTo,
+            })
         }
 
-        if (orderCountFrom) {
-            filters.orderCount = {
+        if (orderCountFrom !== undefined) {
+            filters.orderCount = mongoose.trusted({
                 ...filters.orderCount,
-                $gte: Number(orderCountFrom),
-            }
+                $gte: orderCountFrom,
+            })
         }
 
-        if (orderCountTo) {
-            filters.orderCount = {
+        if (orderCountTo !== undefined) {
+            filters.orderCount = mongoose.trusted({
                 ...filters.orderCount,
-                $lte: Number(orderCountTo),
-            }
+                $lte: orderCountTo,
+            })
         }
 
         if (search) {
-            const searchRegex = new RegExp(search as string, 'i')
+            const safeSearch = escapeRegExp(search.slice(0, MAX_SEARCH_LENGTH))
+            const searchRegex = new RegExp(safeSearch, 'i')
             const orders = await Order.find(
                 {
-                    $or: [{ deliveryAddress: searchRegex }],
+                    deliveryAddress: searchRegex,
                 },
                 '_id'
             )
@@ -104,20 +125,20 @@ export const getCustomers = async (
 
             filters.$or = [
                 { name: searchRegex },
-                { lastOrder: { $in: orderIds } },
+                { lastOrder: mongoose.trusted({ $in: orderIds }) },
             ]
         }
 
-        const sort: { [key: string]: any } = {}
-
-        if (sortField && sortOrder) {
-            sort[sortField as string] = sortOrder === 'desc' ? -1 : 1
-        }
+        const sort: { [key: string]: 1 | -1 } = {}
+        const safeSortField = SORT_FIELDS.has(sortField)
+            ? sortField
+            : 'createdAt'
+        sort[safeSortField] = sortOrder === 'desc' ? -1 : 1
 
         const options = {
             sort,
-            skip: (Number(page) - 1) * Number(limit),
-            limit: Number(limit),
+            skip: (page - 1) * limit,
+            limit,
         }
 
         const users = await User.find(filters, null, options).populate([
@@ -137,15 +158,15 @@ export const getCustomers = async (
         ])
 
         const totalUsers = await User.countDocuments(filters)
-        const totalPages = Math.ceil(totalUsers / Number(limit))
+        const totalPages = Math.ceil(totalUsers / limit)
 
         res.status(200).json({
             customers: users,
             pagination: {
                 totalUsers,
                 totalPages,
-                currentPage: Number(page),
-                pageSize: Number(limit),
+                currentPage: page,
+                pageSize: limit,
             },
         })
     } catch (error) {
@@ -153,8 +174,6 @@ export const getCustomers = async (
     }
 }
 
-// TODO: Добавить guard admin
-// Get /customers/:id
 export const getCustomerById = async (
     req: Request,
     res: Response,
@@ -171,19 +190,30 @@ export const getCustomerById = async (
     }
 }
 
-// TODO: Добавить guard admin
-// Patch /customers/:id
 export const updateCustomer = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
+        const { name, email, phone } = req.body
+        const updates: { name?: string; email?: string; phone?: string } = {}
+        if (typeof name === 'string') {
+            updates.name = sanitizeText(name)
+        }
+        if (typeof email === 'string') {
+            updates.email = email
+        }
+        if (typeof phone === 'string') {
+            updates.phone = phone
+        }
+
         const updatedUser = await User.findByIdAndUpdate(
             req.params.id,
-            req.body,
+            updates,
             {
                 new: true,
+                runValidators: true,
             }
         )
             .orFail(
@@ -199,8 +229,6 @@ export const updateCustomer = async (
     }
 }
 
-// TODO: Добавить guard admin
-// Delete /customers/:id
 export const deleteCustomer = async (
     req: Request,
     res: Response,

@@ -1,6 +1,7 @@
 import { unlink } from 'fs'
 import mongoose, { Document } from 'mongoose'
 import { join } from 'path'
+import { resolvePublicFile } from '../utils/movingFile'
 
 export interface IFile {
     fileName: string
@@ -28,15 +29,21 @@ const cardsSchema = new mongoose.Schema<IProduct>(
             fileName: {
                 type: String,
                 required: [true, 'Поле "image.fileName" должно быть заполнено'],
+                maxlength: [200, 'Слишком длинное имя файла'],
             },
-            originalName: String,
+            originalName: {
+                type: String,
+                maxlength: [200, 'Слишком длинное имя файла'],
+            },
         },
         category: {
             type: String,
             required: [true, 'Поле "category" должно быть заполнено'],
+            maxlength: [50, 'Максимальная длина поля "category" - 50'],
         },
         description: {
             type: String,
+            maxlength: [1000, 'Максимальная длина поля "description" - 1000'],
         },
         price: {
             type: Number,
@@ -48,24 +55,31 @@ const cardsSchema = new mongoose.Schema<IProduct>(
 
 cardsSchema.index({ title: 'text' })
 
-// Можно лучше: удалять старое изображением перед обновлением сущности
+const publicDir = join(__dirname, '../public')
+
 cardsSchema.pre('findOneAndUpdate', async function deleteOldImage() {
     // @ts-ignore
     const updateImage = this.getUpdate().$set?.image
     const docToUpdate = await this.model.findOne(this.getQuery())
-    if (updateImage && docToUpdate) {
-        unlink(
-            join(__dirname, `../public/${docToUpdate.image.fileName}`),
-            (err) => console.log(err)
+    if (updateImage && docToUpdate?.image?.fileName) {
+        const filePath = resolvePublicFile(
+            publicDir,
+            docToUpdate.image.fileName
         )
+        if (filePath) {
+            unlink(filePath, (err) => console.log(err))
+        }
     }
 })
 
-// Можно лучше: удалять файл с изображением после удаление сущности
 cardsSchema.post('findOneAndDelete', async (doc: IProduct) => {
-    unlink(join(__dirname, `../public/${doc.image.fileName}`), (err) =>
-        console.log(err)
-    )
+    if (!doc?.image?.fileName) {
+        return
+    }
+    const filePath = resolvePublicFile(publicDir, doc.image.fileName)
+    if (filePath) {
+        unlink(filePath, (err) => console.log(err))
+    }
 })
 
 export default mongoose.model<IProduct>('product', cardsSchema)
