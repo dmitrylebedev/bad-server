@@ -33,6 +33,7 @@ export type ApiListResponse<Type> = {
 class Api {
     private readonly baseUrl: string
     protected options: RequestInit
+    private csrfToken: string | null = null
 
     constructor(baseUrl: string, options: RequestInit = {}) {
         this.baseUrl = baseUrl
@@ -53,12 +54,46 @@ class Api {
                   )
     }
 
+    private async getCsrfToken() {
+        if (this.csrfToken) {
+            return this.csrfToken
+        }
+
+        const response = await fetch(`${this.baseUrl}/auth/csrf-token`, {
+            method: 'GET',
+            credentials: 'include',
+        })
+        const data = await this.handleResponse<{ csrfToken: string }>(response)
+        this.csrfToken = data.csrfToken
+        return this.csrfToken
+    }
+
     protected async request<T>(endpoint: string, options: RequestInit) {
         try {
+            const method = (options.method || 'GET').toUpperCase()
+            const headers = {
+                ...((this.options.headers as object) ?? {}),
+                ...((options.headers as object) ?? {}),
+            } as Record<string, string>
+
+            if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+                headers['X-CSRF-Token'] = await this.getCsrfToken()
+            }
+
             const res = await fetch(`${this.baseUrl}${endpoint}`, {
                 ...this.options,
                 ...options,
+                headers,
+                credentials: 'include',
             })
+
+            if (
+                res.status === 403 &&
+                !['GET', 'HEAD', 'OPTIONS'].includes(method)
+            ) {
+                this.csrfToken = null
+            }
+
             return await this.handleResponse<T>(res)
         } catch (error) {
             return Promise.reject(error)
@@ -78,7 +113,7 @@ class Api {
     ) => {
         try {
             return await this.request<T>(endpoint, options)
-        } catch (error) {
+        } catch (_error) {
             const refreshData = await this.refreshToken()
             if (!refreshData.success) {
                 return Promise.reject(refreshData)

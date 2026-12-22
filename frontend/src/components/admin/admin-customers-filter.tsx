@@ -4,6 +4,7 @@ import {
     customersActions,
     customersSelector,
 } from '../../services/slice/customers'
+import { FiltersCustomers } from '../../services/slice/customers/type'
 import { fetchCustomersWithFilters } from '../../services/slice/customers/thunk'
 import { AppRoute } from '../../utils/constants'
 import Filter from '../filter'
@@ -18,15 +19,19 @@ export default function AdminFilterCustomers() {
     const filterCustomersOption = useSelector(
         customersSelector.selectFilterOption
     )
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
 
-    const handleFilter = (filters: Record<string, any>) => {
-        dispatch(updateFilter({ ...filters }))
+    const handleFilter = (filters: Record<string, unknown>) => {
+        dispatch(updateFilter({ ...(filters as Partial<FiltersCustomers>) }))
         const queryParams: { [key: string]: string } = {}
         Object.entries(filters).forEach(([key, value]) => {
             if (value) {
                 queryParams[key] =
-                    typeof value === 'object' ? value.value : value.toString()
+                    typeof value === 'object' &&
+                    value !== null &&
+                    'value' in value
+                        ? String((value as { value: string | number }).value)
+                        : String(value)
             }
         })
         setSearchParams(queryParams)
