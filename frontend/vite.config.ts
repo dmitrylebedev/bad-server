@@ -19,10 +19,16 @@ export default defineConfig({
   css: {
     preprocessorOptions: {
       scss: {
-        additionalData: `
-          @use "./src/scss/variables" as *;
-          @use "./src/scss/mixins";
-        `,
+        additionalData: (content: string, filename: string) => {
+          if (filename.includes('variables') || filename.includes('mixins')) {
+            return content
+          }
+          return `
+          @use "${resolve('./src/scss/variables')}" as *;
+          @use "${resolve('./src/scss/mixins')}";
+          ${content}
+        `
+        },
       },
 
     }

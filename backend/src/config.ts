@@ -3,6 +3,7 @@ import ms from 'ms'
 
 export const { PORT = '3000' } = process.env
 export const { DB_ADDRESS = 'mongodb://127.0.0.1:27017/weblarek' } = process.env
+export const ORIGIN_ALLOW = process.env.ORIGIN_ALLOW || 'http://localhost:5173'
 export const { JWT_SECRET = 'JWT_SECRET' } = process.env
 export const ACCESS_TOKEN = {
     secret: process.env.AUTH_ACCESS_TOKEN_SECRET || 'secret-dev',
@@ -22,3 +23,10 @@ export const REFRESH_TOKEN = {
         } as CookieOptions,
     },
 }
+
+export const BODY_LIMIT = '100kb'
+export const MAX_PAGE_SIZE = 10
+export const MAX_PRODUCT_PAGE_SIZE = 50
+export const MIN_UPLOAD_SIZE = 2 * 1024 + 1
+export const MAX_UPLOAD_SIZE = 5 * 1024 * 1024
+export const MAX_SEARCH_LENGTH = 50

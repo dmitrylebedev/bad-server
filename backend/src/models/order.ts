@@ -47,10 +47,14 @@ const orderSchema: Schema = new Schema(
             required: true,
         },
         customer: { type: Types.ObjectId, ref: 'user' },
-        deliveryAddress: { type: String },
+        deliveryAddress: {
+            type: String,
+            maxlength: [200, 'Максимальная длина адреса - 200'],
+        },
         email: {
             type: String,
             required: [true, 'Поле "email" должно быть заполнено'],
+            maxlength: [254, 'Слишком длинный email'],
             validate: {
                 validator: (v: string) => validator.isEmail(v),
                 message: 'Поле "email" должно быть валидным email-адресом',
@@ -59,6 +63,7 @@ const orderSchema: Schema = new Schema(
         phone: {
             type: String,
             required: [true, 'Поле "phone" должно быть заполнено'],
+            maxlength: [20, 'Слишком длинный телефон'],
             validate: {
                 validator: (v: string) => phoneRegExp.test(v),
                 message: 'Поле "phone" должно быть валидным телефоном.',
@@ -67,12 +72,13 @@ const orderSchema: Schema = new Schema(
         comment: {
             type: String,
             default: '',
+            maxlength: [500, 'Максимальная длина комментария - 500'],
         },
     },
     { versionKey: false, timestamps: true }
 )
 
-orderSchema.pre('save', async function incrementOrderNumber(next) {
+orderSchema.pre('save', async function incrementOrderNumber() {
     const order = this
 
     if (order.isNew) {
@@ -82,15 +88,16 @@ orderSchema.pre('save', async function incrementOrderNumber(next) {
             { new: true, upsert: true }
         )
 
+        if (!counter) {
+            throw new Error('Не удалось получить номер заказа')
+        }
         order.orderNumber = counter.sequenceValue
     }
-
-    next()
 })
 
 orderSchema.post('save', async function updateUserStats(doc) {
     await User.findById(doc.customer).then(function updateUser(user) {
-        user?.orders.push(doc.id)
+        user?.orders.push(doc._id as Types.ObjectId)
         user?.calculateOrderStats()
     })
 })
